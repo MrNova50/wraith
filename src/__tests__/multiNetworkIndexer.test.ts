@@ -20,6 +20,8 @@ import {
   startAllIndexers,
   isIndexerRunning,
   getIndexerUnstartedReason,
+  getIndexerNetworkState,
+  INDEXER_STALLED_AFTER_MS,
   stopIndexerLoops,
   _createLoopForTesting,
   _pollOnceForTesting,
@@ -347,3 +349,27 @@ describe("loop state isolation", () => {
   });
 });
 
+
+describe("enabled-but-not-running visibility (#278)", () => {
+  it("enabled-but-unconfigured mainnet is never_started in state and metric, non-fatally", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(planNetworks(["testnet", "mainnet"])).toEqual(["testnet"]);
+    } finally { consoleError.mockRestore(); }
+    expect(getIndexerNetworkState("mainnet")).toBe("never_started");
+    const { registry } = await import("../metrics");
+    const text = await registry.metrics();
+    expect(text).toContain('indexer_network_state{network="mainnet",state="never_started"} 1');
+    expect(text).toContain('indexer_network_state{network="mainnet",state="running"} 0');
+    expect(text).toContain('indexer_network_state{network="mainnet",state="stalled"} 0');
+  });
+
+  it("started-but-quiet loop is stalled, distinct from never_started", () => {
+    const loop = _createLoopForTesting("testnet");
+    expect(getIndexerNetworkState("testnet")).toBe("running");
+    loop.lastProgressAt = Date.now() - INDEXER_STALLED_AFTER_MS - 1;
+    expect(getIndexerNetworkState("testnet")).toBe("stalled");
+    loop.lastProgressAt = Date.now();
+    expect(getIndexerNetworkState("testnet")).toBe("running");
+  });
+});

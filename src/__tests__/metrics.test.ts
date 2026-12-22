@@ -37,6 +37,10 @@ jest.mock("../rpc", () => ({
 jest.mock("../indexer", () => ({
   getAllIndexerStats: jest.fn().mockReturnValue({}),
   runningNetworks: jest.fn().mockReturnValue([]),
+  isIndexerRunning: jest.fn().mockReturnValue(false),
+  getIndexerUnstartedReason: jest.fn().mockReturnValue("SOROBAN_RPC_URL_MAINNET is required"),
+  getIndexerNetworkState: jest.fn().mockReturnValue("never_started"),
+  refreshIndexerNetworkStates: jest.fn(),
   getIndexerStats: jest
     .fn()
     .mockReturnValue({ startedAt: "2024-01-01T00:00:00.000Z", uptimeSeconds: 100, totalIndexed: 50 }),
@@ -287,6 +291,25 @@ describe("Prometheus metrics (#39)", () => {
       expect(res.status).toBe(200);
       expect(res.body.last_indexed_ledger).toBe(1000);
       expect(res.body.lastIndexedLedger).toBe(1000);
+    });
+
+    it("enabled-but-not-running network is top-level degraded, still serving (#278)", async () => {
+      process.env.NETWORKS = "testnet,mainnet";
+      try {
+        const res = await request(app).get("/status");
+        expect(res.status).toBe(200);
+        expect(res.body.ok).toBe(true);
+        expect(res.body.status).toBe("degraded");
+        expect(res.body.indexing.state).toBe("never_started");
+        expect(res.body.indexing.notRunning).toEqual(
+          expect.arrayContaining([{ network: "mainnet", state: "never_started" }]),
+        );
+        expect(res.body.networks.mainnet.state).toBe("never_started");
+        const health = await request(app).get("/healthz");
+        expect(health.status).toBe(200);
+      } finally {
+        delete process.env.NETWORKS;
+      }
     });
   });
 

@@ -555,6 +555,8 @@ export interface paths {
                                     latestLedger: number | null;
                                     lagLedgers: number | null;
                                     running: boolean;
+                                    /** @enum {string} */
+                                    state?: "running" | "never_started" | "stalled";
                                     reason?: string;
                                 } & {
                                     [key: string]: unknown;
@@ -562,6 +564,15 @@ export interface paths {
                             };
                             /** @enum {string} */
                             status: "healthy" | "degraded";
+                            indexing?: {
+                                /** @enum {string} */
+                                state: "running" | "never_started" | "stalled";
+                                notRunning: {
+                                    network: string;
+                                    /** @enum {string} */
+                                    state: "never_started" | "stalled";
+                                }[];
+                            };
                             dependencies: {
                                 name: string;
                                 /** @enum {string} */

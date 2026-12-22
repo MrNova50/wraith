@@ -11,7 +11,7 @@ import { processEventBatch, batchTotal } from "./indexer/batch";
 import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
-import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
+import { ledgersIndexedTotal, lastIndexedLedger, setIndexerNetworkState, type IndexerNetworkState } from "./metrics";
 
 // ─── NFT Contract IDs ─────────────────────────────────────────────────────────
 /**
@@ -191,6 +191,8 @@ export type LoopState = {
   allContractIds: string[];
   sourceSwitcher: SourceSwitcher;
   startedAt: number;
+  /** Last successful poll/tip check; distinguishes stalled from never-started (#278). */
+  lastProgressAt: number;
   totalIndexed: number;
   pollCycleCount: number;
   /**
@@ -249,6 +251,7 @@ export function createLoopState(network: Network): LoopState {
       ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>,
     }),
     startedAt: Date.now(),
+    lastProgressAt: Date.now(),
     totalIndexed: 0,
     pollCycleCount: 0,
     tombstoneCycleCount: 0,
@@ -315,6 +318,31 @@ export function getUnstartedNetworks(): Record<string, string> {
 
 export function setIndexerUnstarted(network: Network, reason: string): void {
   unstartedNetworks.set(network, reason);
+  setIndexerNetworkState(network, "never_started");
+}
+
+/** No successful poll for this long = stalled (started, then stopped advancing). */
+export const INDEXER_STALLED_AFTER_MS = Math.max(5 * 60_000, POLL_INTERVAL_MS * 10);
+
+/**
+ * Enabled-network state (#278): never_started (enabled but planNetworks
+ * skipped it — different fix: configure it) vs stalled (loop exists but has
+ * made no progress) vs running. Syncs the gauge so /metrics and /status agree.
+ */
+export function getIndexerNetworkState(network: Network, now = Date.now()): IndexerNetworkState {
+  const loop = loops.get(network);
+  const state: IndexerNetworkState = !loop
+    ? "never_started"
+    : now - loop.lastProgressAt > INDEXER_STALLED_AFTER_MS
+      ? "stalled"
+      : "running";
+  setIndexerNetworkState(network, state);
+  return state;
+}
+
+/** Refresh every enabled network's gauge (called before a metrics scrape). */
+export function refreshIndexerNetworkStates(networks: Network[] = enabledNetworks()): void {
+  for (const net of networks) getIndexerNetworkState(net);
 }
 
 /**
@@ -403,6 +431,8 @@ export function _createLoopForTesting(
     );
   }
   loops.set(network, loop);
+  unstartedNetworks.delete(network);
+  setIndexerNetworkState(network, "running");
   return loop;
 }
 
@@ -607,6 +637,8 @@ export async function startIndexer(network?: Network): Promise<void> {
 
   const loop = createLoopState(net);
   loops.set(net, loop);
+  unstartedNetworks.delete(net);
+  setIndexerNetworkState(net, "running");
 
   // Warm the token metadata cache from the database so the first batch does
   // not pay an RPC round-trip per contract it has already seen before.
@@ -671,6 +703,7 @@ export async function startIndexer(network?: Network): Promise<void> {
   while (loops.get(net) === loop && !loop.stopped) {
     try {
       const tip = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
+      loop.lastProgressAt = Date.now();
       const target = tip - TIP_LAG;
 
       if (currentLedger >= target) {
@@ -680,6 +713,7 @@ export async function startIndexer(network?: Network): Promise<void> {
       }
 
       currentLedger = await ingestWindow(loop, currentLedger, target);
+      loop.lastProgressAt = Date.now();
 
       // Periodic data retention cleanup
       loop.pollCycleCount++;

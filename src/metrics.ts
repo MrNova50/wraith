@@ -503,6 +503,28 @@ export const moneyFailuresTotal = new Counter({
  * A gauge, not a counter: it is a position, and comparing it against the chain
  * tip is how lag is measured.
  */
+export type IndexerNetworkState = "running" | "never_started" | "stalled";
+export const INDEXER_NETWORK_STATES: IndexerNetworkState[] = ["running", "never_started", "stalled"];
+
+/**
+ * Enabled-network indexing state (#278): exactly one state is 1 per network.
+ * Labels are bounded — network (testnet/mainnet) and the three state words.
+ * Alert on never_started/stalled == 1; the reason text stays in /status,
+ * never in a label.
+ */
+export const indexerNetworkState = new Gauge({
+  name: "indexer_network_state",
+  help: "Indexer state per enabled network (1 for the current state): running, never_started, or stalled",
+  labelNames: ["network", "state"] as const,
+  registers: [registry],
+});
+
+export function setIndexerNetworkState(network: Network, state: IndexerNetworkState): void {
+  for (const s of INDEXER_NETWORK_STATES) {
+    indexerNetworkState.set({ network, state: s }, s === state ? 1 : 0);
+  }
+}
+
 export const lastIndexedLedger = new Gauge({
   name: "last_indexed_ledger",
   help: "Highest ledger sequence committed by the indexer, per network",

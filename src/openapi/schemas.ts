@@ -245,10 +245,18 @@ export const statusResponseSchema = z.object({
       latestLedger: z.number().int().nullable(),
       lagLedgers: z.number().int().nullable(),
       running: z.boolean(),
+      state: z.enum(["running", "never_started", "stalled"]).optional(),
       reason: z.string().optional(),
     }).passthrough()
   ).optional(),
   status: z.enum(["healthy", "degraded"]),
+  indexing: z.object({
+    state: z.enum(["running", "never_started", "stalled"]),
+    notRunning: z.array(z.object({
+      network: z.string(),
+      state: z.enum(["never_started", "stalled"]),
+    })),
+  }).optional(),
   dependencies: z.array(dependencyStatusSchema),
 }).passthrough();
 
